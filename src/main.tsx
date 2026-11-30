@@ -10,6 +10,12 @@ export interface OrderLine extends IOrderLine {
   id: string;
   lineStyle?: number;
   editable?: boolean;
+  formatText?: (price: number) => string;
+}
+
+function orderLineLabel(order: OrderLine, price = order.price): string {
+  const text = order.formatText?.(price) ?? order.text;
+  return order.quantity ? `${text} ${order.quantity}` : text;
 }
 
 interface TVChartContainerProps {
@@ -100,6 +106,7 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
         shape.setPoints([
           { time: Math.floor(Date.now() / 1000), price: line.price },
         ]);
+        shape.setProperties({ text: orderLineLabel(line) });
         if (
           line.editable &&
           Number.isFinite(price) &&
@@ -120,12 +127,16 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
       if (!pointerDown.current || !["move", "points_changed"].includes(event))
         return;
       const id = entityLines.current.get(entityId);
-      if (
-        latest.current.orderLines.some(
-          (line) => line.id === id && line.editable,
-        )
-      ) {
+      const line = latest.current.orderLines.find(
+        (line) => line.id === id && line.editable,
+      );
+      if (line) {
         movedEntity.current = entityId;
+        const shape = widgetState.activeChart().getShapeById(entityId);
+        const price = shape.getPoints()[0]?.price;
+        if (line.formatText && Number.isFinite(price) && price > 0) {
+          shape.setProperties({ text: orderLineLabel(line, price) });
+        }
       }
     };
     widgetState.subscribe("mouse_down", down);
@@ -133,6 +144,17 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
     widgetState.subscribe("drawing_event", drawing);
     widgetState.onShortcut(27, () => {
       pointerDown.current = false;
+      const entityId = movedEntity.current;
+      const id =
+        entityId == null ? undefined : entityLines.current.get(entityId);
+      const line = latest.current.orderLines.find((line) => line.id === id);
+      if (entityId != null && line) {
+        const shape = widgetState.activeChart().getShapeById(entityId);
+        shape.setPoints([
+          { time: Math.floor(Date.now() / 1000), price: line.price },
+        ]);
+        shape.setProperties({ text: orderLineLabel(line) });
+      }
       movedEntity.current = null;
       cancelAnimationFrame(frame);
       latest.current.onOrderLineEditCancel?.();
@@ -248,9 +270,7 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
       }
     });
     orderLines.forEach((order) => {
-      const label = order.quantity
-        ? `${order.text} ${order.quantity}`
-        : order.text;
+      const label = orderLineLabel(order);
       const properties = {
         text: label,
         linecolor: order.color,
@@ -266,6 +286,7 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
           )
             return;
           const shape = chart.getShapeById(entityId);
+          const displayedPrice = shape.getPoints()[0]?.price;
           if (!pointerDown.current || !order.editable) {
             shape.setPoints([
               {
@@ -276,7 +297,17 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
           }
           shape.setUserEditEnabled(Boolean(order.editable));
           shape.setSelectionEnabled(Boolean(order.editable));
-          shape.setProperties(properties);
+          // Keep a dragged label tied to its displayed price through live ticks.
+          shape.setProperties({
+            ...properties,
+            text:
+              pointerDown.current &&
+              order.editable &&
+              Number.isFinite(displayedPrice) &&
+              displayedPrice > 0
+                ? orderLineLabel(order, displayedPrice)
+                : label,
+          });
         });
         return;
       }

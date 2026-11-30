@@ -105,3 +105,101 @@ it("unlocks the selected line, reports the final drop once, and ignores programm
   unmount();
   expect(chartState.events.size).toBe(0);
 });
+
+describe("live order-line labels", () => {
+  beforeEach(() => {
+    cleanup();
+    chartState.shapes.clear();
+    chartState.events.clear();
+    chartState.shortcuts.clear();
+  });
+
+  const stopLine = {
+    id: "stop_loss",
+    text: "Stop loss 10%",
+    price: 90,
+    editable: true,
+    quantity: "2 contracts",
+    formatText: (price: number) => `Stop loss ${100 - price}%`,
+  };
+
+  it("updates percentages while dragging and restores rejected drops", async () => {
+    const onMove = vi.fn();
+    const { rerender } = render(
+      <TVChartContainer orderLines={[stopLine]} onOrderLineMove={onMove} />,
+    );
+    await waitFor(() => expect(chartState.shapes.size).toBe(1));
+    const [id, shape] = [...chartState.shapes.entries()][0];
+
+    act(() => emit("mouse_down", {}));
+    for (const price of [95, 92.5]) {
+      act(() => {
+        shape.points = [{ time: 1000, price }];
+        emit("drawing_event", id, "points_changed");
+      });
+      expect(shape.overrides.text).toBe(
+        `Stop loss ${100 - price}% 2 contracts`,
+      );
+    }
+    expect(onMove).not.toHaveBeenCalled();
+
+    rerender(
+      <TVChartContainer
+        orderLines={[{ ...stopLine }]}
+        onOrderLineMove={onMove}
+      />,
+    );
+    await waitFor(() =>
+      expect(shape.overrides.text).toBe("Stop loss 7.5% 2 contracts"),
+    );
+    expect(shape.points[0].price).toBe(92.5);
+
+    act(() => emit("mouse_up", {}));
+    await waitFor(() =>
+      expect(onMove).toHaveBeenCalledExactlyOnceWith("stop_loss", 92.5),
+    );
+    expect(shape.points[0].price).toBe(90);
+    expect(shape.overrides.text).toBe("Stop loss 10% 2 contracts");
+
+    rerender(
+      <TVChartContainer
+        orderLines={[{ ...stopLine, price: 92.5 }]}
+        onOrderLineMove={onMove}
+      />,
+    );
+    await waitFor(() =>
+      expect(shape.overrides.text).toBe("Stop loss 7.5% 2 contracts"),
+    );
+    expect(shape.points[0].price).toBe(92.5);
+  });
+
+  it("restores the price and percentage on Escape without committing a drag", async () => {
+    const onMove = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <TVChartContainer
+        orderLines={[stopLine]}
+        onOrderLineMove={onMove}
+        onOrderLineEditCancel={onCancel}
+      />,
+    );
+    await waitFor(() => expect(chartState.shapes.size).toBe(1));
+    const [id, shape] = [...chartState.shapes.entries()][0];
+
+    act(() => {
+      emit("mouse_down", {});
+      shape.points = [{ time: 1000, price: 95 }];
+      emit("drawing_event", id, "move");
+    });
+    expect(shape.overrides.text).toBe("Stop loss 5% 2 contracts");
+
+    act(() => chartState.shortcuts.get(27)?.());
+    expect(shape.points[0].price).toBe(90);
+    expect(shape.overrides.text).toBe("Stop loss 10% 2 contracts");
+    expect(onCancel).toHaveBeenCalledOnce();
+
+    act(() => emit("mouse_up", {}));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(onMove).not.toHaveBeenCalled();
+  });
+});

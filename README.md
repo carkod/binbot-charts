@@ -52,6 +52,12 @@ or the user clicks outside the chart. Price callbacks report price units; the
 consumer is responsible for converting prices to percentages and validating them.
 Programmatic price updates do not emit drag callbacks.
 
+An order line can also provide `formatText(price): string` to calculate its label
+from the displayed price. The chart calls it continuously while the line is
+dragged, without committing the move or changing the consumer's form values.
+The `quantity` is appended to the formatted text as usual. Rejected drops and
+Escape restore the controlled price and label.
+
 ### Editing an expiry timestamp
 
 Native timescale marks are not draggable. Pass a `timeMarker` while the expiry
