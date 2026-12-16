@@ -1,4 +1,4 @@
-import { makeApiRequest } from "./helpers";
+import { makeApiRequest, type FetchFn } from "./helpers";
 
 const KUCOIN_FUTURES_API = "https://api-futures.kucoin.com";
 
@@ -15,6 +15,7 @@ export interface ExchangeAdapter {
   fetchSymbolMeta(
     symbol: string,
     apiHost: string,
+    fetchFn?: FetchFn,
   ): Promise<{ priceScale: number }>;
   fetchBars(
     params: {
@@ -24,8 +25,9 @@ export interface ExchangeAdapter {
       to: number; // seconds
     },
     apiHost: string,
+    fetchFn?: FetchFn,
   ): Promise<NormalizedCandle[]>;
-  fetchServerTime(apiHost: string): Promise<number>; // seconds
+  fetchServerTime(apiHost: string, fetchFn?: FetchFn): Promise<number>; // seconds
 }
 
 /**
@@ -66,16 +68,18 @@ export function mapKuCoinFuturesGranularity(interval: string): number {
 }
 
 const binanceAdapter: ExchangeAdapter = {
-  async fetchSymbolMeta(symbol, apiHost) {
+  async fetchSymbolMeta(symbol, apiHost, fetchFn) {
     const info = await makeApiRequest(
       `api/v3/exchangeInfo?symbol=${symbol}`,
       apiHost,
+      undefined,
+      fetchFn,
     );
     // Use quotePrecision (price precision) instead of baseAssetPrecision
     const priceScale = Number(info.symbols?.[0]?.quotePrecision) || 8;
     return { priceScale };
   },
-  async fetchBars({ symbol, interval, from, to }, apiHost) {
+  async fetchBars({ symbol, interval, from, to }, apiHost, fetchFn) {
     const params = new URLSearchParams({
       symbol,
       interval,
@@ -86,6 +90,8 @@ const binanceAdapter: ExchangeAdapter = {
     const data = await makeApiRequest(
       `api/v3/uiKlines?${params.toString()}`,
       apiHost,
+      undefined,
+      fetchFn,
     );
     const candles: NormalizedCandle[] = Array.isArray(data)
       ? data.map((bar: any) => [
@@ -100,8 +106,13 @@ const binanceAdapter: ExchangeAdapter = {
     candles.sort((a, b) => a[0] - b[0]);
     return candles;
   },
-  async fetchServerTime(apiHost) {
-    const data = await makeApiRequest(`api/v3/time`, apiHost);
+  async fetchServerTime(apiHost, fetchFn) {
+    const data = await makeApiRequest(
+      `api/v3/time`,
+      apiHost,
+      undefined,
+      fetchFn,
+    );
     return Number(data.serverTime) / 1000;
   },
 };
@@ -109,12 +120,14 @@ const binanceAdapter: ExchangeAdapter = {
 let kucoinFuturesBarsAbort: AbortController | null = null;
 
 const kucoinAdapter: ExchangeAdapter = {
-  async fetchSymbolMeta(symbol, apiHost) {
+  async fetchSymbolMeta(symbol, apiHost, fetchFn) {
     if (isKucoinFutures(symbol)) {
       // KuCoin Futures: GET /api/v1/contracts/{symbol}
       const info = await makeApiRequest(
         `api/v1/contracts/${symbol}`,
         KUCOIN_FUTURES_API,
+        undefined,
+        fetchFn,
       );
       let priceScale = 8;
       if (info?.data?.tickSize) {
@@ -135,6 +148,8 @@ const kucoinAdapter: ExchangeAdapter = {
     const info = await makeApiRequest(
       `api/v1/symbols?symbol=${symbol}`,
       apiHost,
+      undefined,
+      fetchFn,
     );
     let priceScale = 8;
     if (info?.data && info.data.length > 0) {
@@ -147,7 +162,7 @@ const kucoinAdapter: ExchangeAdapter = {
     }
     return { priceScale };
   },
-  async fetchBars({ symbol, interval, from, to }, apiHost) {
+  async fetchBars({ symbol, interval, from, to }, apiHost, fetchFn) {
     if (isKucoinFutures(symbol)) {
       // Abort any in-flight KuCoin Futures bars request
       if (kucoinFuturesBarsAbort) {
@@ -177,6 +192,7 @@ const kucoinAdapter: ExchangeAdapter = {
           `api/v1/kline/query?${params.toString()}`,
           KUCOIN_FUTURES_API,
           { signal },
+          fetchFn,
         );
         const raw = Array.isArray(resp?.data) ? resp.data : [];
         if (raw.length === 0) break;
@@ -224,6 +240,8 @@ const kucoinAdapter: ExchangeAdapter = {
     const resp = await makeApiRequest(
       `api/v1/market/candles?${params.toString()}`,
       apiHost,
+      undefined,
+      fetchFn,
     );
     const raw = Array.isArray(resp?.data) ? resp.data : [];
     // Spot candle format: [time(s), open, close, high, low, volume, turnover]
@@ -238,8 +256,13 @@ const kucoinAdapter: ExchangeAdapter = {
     candles.sort((a, b) => a[0] - b[0]);
     return candles;
   },
-  async fetchServerTime(apiHost) {
-    const data = await makeApiRequest(`api/v1/timestamp`, apiHost);
+  async fetchServerTime(apiHost, fetchFn) {
+    const data = await makeApiRequest(
+      `api/v1/timestamp`,
+      apiHost,
+      undefined,
+      fetchFn,
+    );
     return Number(data.data) / 1000;
   },
 };
