@@ -14,10 +14,10 @@ export interface ExchangeConfig {
   restApiUrl: string;
   wsUrl: string;
   // KuCoin requires dynamic WebSocket URL, so this can be a function
-  getWsUrl?: (symbol?: string) => Promise<string>;
+  getWsUrl?: (symbol?: string, fetchFn?: FetchFn) => Promise<string>;
 }
 
-import { makeApiRequest } from "./helpers";
+import { makeApiRequest, type FetchFn } from "./helpers";
 
 export const SUPPORTED_EXCHANGES: Record<string, ExchangeConfig> = {
   binance: {
@@ -31,16 +31,19 @@ export const SUPPORTED_EXCHANGES: Record<string, ExchangeConfig> = {
     value: EXCHANGE_KUCOIN,
     restApiUrl: "https://api.kucoin.com",
     wsUrl: "", // Will be fetched dynamically
-    getWsUrl: async (symbol?: string) => {
+    getWsUrl: async (symbol?: string, fetchFn?: FetchFn) => {
       // Determine whether to use spot or futures bullet endpoint
       const isFutures = symbol?.endsWith("M");
       const apiBase = isFutures
         ? "https://api-futures.kucoin.com"
         : "https://api.kucoin.com";
       try {
-        const data = await makeApiRequest("api/v1/bullet-public", apiBase, {
-          method: "POST",
-        });
+        const data = await makeApiRequest(
+          "api/v1/bullet-public",
+          apiBase,
+          { method: "POST" },
+          fetchFn,
+        );
         if (data.code === "200000" && data.data?.instanceServers?.length > 0) {
           const server = data.data.instanceServers[0];
           return `${server.endpoint}?token=${data.data.token}`;

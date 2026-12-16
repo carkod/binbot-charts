@@ -31,6 +31,14 @@ interface TVChartContainerProps {
   timeMarker?: TimeMarker;
   onTimeMarkerMove?: (id: string, time: number) => void;
   exchange?: string; // Exchange name: 'binance' or 'kucoin'
+  /**
+   * Sends the exchange REST requests (symbols, bars, server time and the
+   * KuCoin WebSocket token). Defaults to the global `fetch`, which uses the
+   * same-origin `/binance`, `/kucoin` and `/kucoin-futures` proxy paths. The
+   * latest function is used for each request; changing it does not rebuild
+   * the chart.
+   */
+  fetchFn?: typeof fetch;
   style?: React.CSSProperties;
 }
 
@@ -49,6 +57,7 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
   timeMarker,
   onTimeMarkerMove,
   exchange = "kucoin",
+  fetchFn,
   style = { height: "100%" },
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -59,6 +68,7 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
     onOrderLineEditCancel,
     onTick,
     getLatestBar,
+    fetchFn,
   });
   latest.current = {
     orderLines,
@@ -66,6 +76,7 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
     onOrderLineEditCancel,
     onTick,
     getLatestBar,
+    fetchFn,
   };
   const entityLines = useRef(new Map<EntityId, string>());
   const pointerDown = useRef(false);
@@ -197,6 +208,8 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
         interval,
         exchangeConfig,
         supportedExchangeConfigs,
+        // Read on every request, so a new function needs no chart rebuild.
+        (input, init) => (latest.current.fetchFn ?? fetch)(input, init),
       ),
       interval: interval,
       container: containerRef.current,

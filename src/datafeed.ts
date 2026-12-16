@@ -1,4 +1,4 @@
-import { getAllSymbols } from "./helpers";
+import { getAllSymbols, type FetchFn } from "./helpers";
 import {
   getExchangeAdapter,
   type ExchangeAdapter,
@@ -107,12 +107,14 @@ export default class Datafeed {
   private exchangeConfig: ExchangeConfig;
   private supportedExchanges: ExchangeConfig[];
   private adapter: ExchangeAdapter;
+  private fetchFn?: FetchFn;
 
   constructor(
     timescaleMarks: TimescaleMark[] = [],
     interval: string = "1h",
     exchangeConfig: ExchangeConfig,
     supportedExchanges: ExchangeConfig[] = [],
+    fetchFn?: FetchFn,
   ) {
     this.streaming = null;
     this.timescaleMarks = timescaleMarks;
@@ -120,6 +122,7 @@ export default class Datafeed {
     this.exchangeConfig = exchangeConfig;
     this.supportedExchanges = supportedExchanges;
     this.adapter = getExchangeAdapter(this.exchangeConfig.name);
+    this.fetchFn = fetchFn;
   }
 
   onReady = async (
@@ -141,6 +144,7 @@ export default class Datafeed {
       userInput,
       this.exchangeConfig.restApiUrl,
       this.exchangeConfig.name,
+      this.fetchFn,
     );
     onResultReadyCallback(symbols);
   };
@@ -159,6 +163,7 @@ export default class Datafeed {
       const meta = await this.adapter.fetchSymbolMeta(
         symbolName,
         this.exchangeConfig.restApiUrl,
+        this.fetchFn,
       );
       const priceScale = meta.priceScale ?? 8;
 
@@ -221,6 +226,7 @@ export default class Datafeed {
       const data: NormalizedCandle[] = await this.adapter.fetchBars(
         { symbol: symbolInfo.name, interval, from, to },
         this.exchangeConfig.restApiUrl,
+        this.fetchFn,
       );
 
       if (!Array.isArray(data) || data.length === 0) {
@@ -266,6 +272,7 @@ export default class Datafeed {
   ): Promise<void> {
     const serverTime = await this.adapter.fetchServerTime(
       this.exchangeConfig.restApiUrl,
+      this.fetchFn,
     );
     onServertimeCallback(serverTime);
   }
@@ -282,7 +289,10 @@ export default class Datafeed {
       let wsUrl = this.exchangeConfig.wsUrl;
       if (this.exchangeConfig.getWsUrl) {
         try {
-          wsUrl = await this.exchangeConfig.getWsUrl(symbolInfo.name);
+          wsUrl = await this.exchangeConfig.getWsUrl(
+            symbolInfo.name,
+            this.fetchFn,
+          );
         } catch (error) {
           console.error("Failed to get WebSocket URL:", error);
           return;

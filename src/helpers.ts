@@ -8,15 +8,20 @@ function resolveApiBase(apiHost: string): string {
   return apiHost.replace(/\/$/, "");
 }
 
+/** Sends an exchange REST request. Defaults to the global `fetch`. */
+export type FetchFn = typeof fetch;
+
 export async function makeApiRequest(
   path: string,
   apiHost: string = "https://api.binance.com",
   init?: RequestInit,
+  // Evaluated on each call, so the current global fetch is used by default.
+  fetchFn: FetchFn = fetch,
 ) {
   try {
     const base = resolveApiBase(apiHost);
     const url = `${base}/${path.replace(/^\//, "")}`;
-    const response = await fetch(url, init);
+    const response = await fetchFn(url, init);
     if (!response.ok) {
       throw new Error(`${response.status} ${response.statusText}`);
     }
@@ -33,12 +38,15 @@ export async function getAllSymbols(
   symbol: string,
   apiHost: string = "https://api.binance.com",
   exchange: string = "Binance",
+  fetchFn?: FetchFn,
 ) {
   const newSymbols = [];
   try {
     const data = await makeApiRequest(
       `api/v3/exchangeInfo?symbol=${symbol.toUpperCase()}`,
       apiHost,
+      undefined,
+      fetchFn,
     );
     data.symbols.forEach((item) => {
       if (item.status === "TRADING") {
