@@ -28,6 +28,19 @@ export interface ExchangeAdapter {
     fetchFn?: FetchFn,
   ): Promise<NormalizedCandle[]>;
   fetchServerTime(apiHost: string, fetchFn?: FetchFn): Promise<number>; // seconds
+  // Only for an exchange without Binance's exchange-info symbol search
+  searchSymbols?(
+    query: string,
+    apiHost: string,
+    fetchFn?: FetchFn,
+  ): Promise<string[]>;
+}
+
+/** TradingView resolution to an exchange interval: "15" is 15m, "240" is 4h. */
+export function resolutionToInterval(resolution: string): string {
+  if (/[a-zA-Z]$/.test(resolution)) return resolution.toLowerCase();
+  const minutes = parseInt(resolution);
+  return minutes >= 60 ? `${minutes / 60}h` : `${minutes}m`;
 }
 
 /**
@@ -267,8 +280,91 @@ const kucoinAdapter: ExchangeAdapter = {
   },
 };
 
+// A perp price has at most this many decimals, less the market's size decimals.
+const HYPERLIQUID_PRICE_DECIMALS = 6;
+
+// The main perp DEX and the xyz HIP-3 DEX
+const HYPERLIQUID_DEXS = ["", "xyz"];
+
+/** Hyperliquid answers every public read on POST /info. */
+function hyperliquidInfo(
+  body: Record<string, unknown>,
+  apiHost: string,
+  fetchFn?: FetchFn,
+) {
+  return makeApiRequest(
+    "info",
+    apiHost,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    fetchFn,
+  );
+}
+
+/** Symbols are Hyperliquid's own names: `BTC`, `kPEPE`, `xyz:TSLA`. */
+const hyperliquidAdapter: ExchangeAdapter = {
+  async searchSymbols(query, apiHost, fetchFn) {
+    const metas = await Promise.all(
+      HYPERLIQUID_DEXS.map((dex) =>
+        hyperliquidInfo({ type: "meta", dex }, apiHost, fetchFn),
+      ),
+    );
+    const wanted = query.toLowerCase();
+    return metas
+      .flatMap((meta) => meta.universe)
+      .filter(
+        (market: any) =>
+          !market.isDelisted && market.name.toLowerCase().includes(wanted),
+      )
+      .map((market: any) => market.name);
+  },
+  async fetchSymbolMeta(symbol, apiHost, fetchFn) {
+    const dex = symbol.includes(":") ? symbol.split(":")[0] : "";
+    const meta = await hyperliquidInfo({ type: "meta", dex }, apiHost, fetchFn);
+    const market = meta.universe?.find((item: any) => item.name === symbol);
+    if (!market) throw new Error(`Unknown Hyperliquid market ${symbol}`);
+    return { priceScale: HYPERLIQUID_PRICE_DECIMALS - market.szDecimals };
+  },
+  async fetchBars({ symbol, interval, from, to }, apiHost, fetchFn) {
+    // Up to 5,000 candles a request, oldest first.
+    const data = await hyperliquidInfo(
+      {
+        type: "candleSnapshot",
+        req: {
+          coin: symbol,
+          interval,
+          startTime: from * 1000,
+          endTime: to * 1000,
+        },
+      },
+      apiHost,
+      fetchFn,
+    );
+    return (Array.isArray(data) ? data : []).map((bar: any) => [
+      Number(bar.t),
+      Number(bar.o),
+      Number(bar.h),
+      Number(bar.l),
+      Number(bar.c),
+      Number(bar.v),
+    ]);
+  },
+  async fetchServerTime(apiHost, fetchFn) {
+    const status = await hyperliquidInfo(
+      { type: "exchangeStatus" },
+      apiHost,
+      fetchFn,
+    );
+    return Number(status.time) / 1000;
+  },
+};
+
 export function getExchangeAdapter(exchangeName: string): ExchangeAdapter {
   const name = exchangeName?.toLowerCase();
   if (name === "kucoin") return kucoinAdapter;
+  if (name === "hyperliquid") return hyperliquidAdapter;
   return binanceAdapter;
 }

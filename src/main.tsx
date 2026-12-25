@@ -30,7 +30,7 @@ interface TVChartContainerProps {
   onOrderLineEditCancel?: () => void;
   timeMarker?: TimeMarker;
   onTimeMarkerMove?: (id: string, time: number) => void;
-  exchange?: string; // Exchange name: 'binance' or 'kucoin'
+  exchange?: string; // Exchange name: 'binance', 'kucoin' or 'hyperliquid'
   /**
    * Sends the exchange REST requests (symbols, bars, server time and the
    * KuCoin WebSocket token). Defaults to the global `fetch`, which uses the
@@ -41,8 +41,6 @@ interface TVChartContainerProps {
   fetchFn?: typeof fetch;
   style?: React.CSSProperties;
 }
-
-const supportedExchanges = ["kucoin", "binance"];
 
 const TVChartContainer: FC<TVChartContainerProps> = ({
   symbol = "SUPER-USDT",
@@ -196,18 +194,12 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
       return;
     }
 
-    // Get list of supported exchange configs
-    const supportedExchangeConfigs = supportedExchanges
-      .map((ex) => SUPPORTED_EXCHANGES[ex.toLowerCase()])
-      .filter(Boolean);
-
     const widgetOptions: any = {
       symbol: symbol,
       datafeed: new Datafeed(
         timescaleMarks,
         interval,
         exchangeConfig,
-        supportedExchangeConfigs,
         // Read on every request, so a new function needs no chart rebuild.
         (input, init) => (latest.current.fetchFn ?? fetch)(input, init),
       ),
