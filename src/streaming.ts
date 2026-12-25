@@ -9,15 +9,18 @@ import {
   resolutionToInterval,
 } from "./exchangeAdapters";
 
-const channelToSubscription = new Map();
-let pingInterval: number | null = null;
-let reconnectTimeout: number | null = null;
-
-declare global {
-  interface Window {
-    socket: WebSocket;
-  }
+interface Subscription {
+  resolution: string;
+  handlers: { id: string; callback: (bar: any) => void }[];
+  request: SubscriptionRequest;
+  unsubscribeRequest: SubscriptionRequest;
+  // The socket and timers that belong to this channel only
+  socket?: WebSocket;
+  pingInterval?: number;
+  reconnectTimeout?: number;
 }
+
+const channelToSubscription = new Map<string, Subscription>();
 
 interface StreamingConfig {
   wsUrl: string;
@@ -41,58 +44,45 @@ interface SubscriptionRequest {
   response?: boolean;
 }
 
-function setupSockets(
-  subRequest: SubscriptionRequest,
-  config: StreamingConfig,
-) {
+function setupSocket(channel: string, config: StreamingConfig) {
+  const item = channelToSubscription.get(channel);
+  if (!item) return;
   const socket: WebSocket = new WebSocket(config.wsUrl);
-  window.socket = socket;
+  item.socket = socket;
+
+  const ping = (milliseconds: number, message: () => object) => {
+    window.clearInterval(item.pingInterval);
+    item.pingInterval = window.setInterval(() => {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify(message()));
+      }
+    }, milliseconds);
+  };
 
   socket.onopen = () => {
     console.log("[socket] Connected");
-    socket.send(JSON.stringify(subRequest));
+    socket.send(JSON.stringify(item.request));
 
-    // Setup ping interval for KuCoin (every 20 seconds)
     if (config.exchange === EXCHANGE_KUCOIN) {
-      if (pingInterval) {
-        clearInterval(pingInterval);
-      }
-      pingInterval = window.setInterval(() => {
-        if (socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ id: Date.now(), type: "ping" }));
-        }
-      }, 20000);
+      // KuCoin expects a ping every 20 seconds.
+      ping(20000, () => ({ id: Date.now(), type: "ping" }));
     } else if (config.exchange === EXCHANGE_HYPERLIQUID) {
       // Hyperliquid closes a connection after 60 seconds without a message.
-      if (pingInterval) {
-        clearInterval(pingInterval);
-      }
-      pingInterval = window.setInterval(() => {
-        if (socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ method: "ping" }));
-        }
-      }, 50000);
+      ping(50000, () => ({ method: "ping" }));
     }
   };
 
   socket.onclose = (reason) => {
     console.log("[socket] Disconnected:", reason);
+    window.clearInterval(item.pingInterval);
 
-    // Clear ping interval
-    if (pingInterval) {
-      clearInterval(pingInterval);
-      pingInterval = null;
-    }
-
-    // Reconnect after 3 seconds if there are active subscriptions
-    if (channelToSubscription.size > 0) {
+    // Reconnect only if this channel still has its subscription
+    if (channelToSubscription.get(channel) === item) {
       console.log("[socket] Reconnecting in 3 seconds...");
-      if (reconnectTimeout) {
-        clearTimeout(reconnectTimeout);
-      }
-      reconnectTimeout = window.setTimeout(() => {
-        setupSockets(subRequest, config);
-      }, 3000);
+      item.reconnectTimeout = window.setTimeout(
+        () => setupSocket(channel, config),
+        3000,
+      );
     }
   };
 
@@ -256,101 +246,66 @@ export function subscribeOnStream(
     id: subscribeUID,
     callback: onRealtimeCallback,
   };
-  let subscriptionItem = channelToSubscription.get(channelString);
-  if (subscriptionItem) {
+  const existing = channelToSubscription.get(channelString);
+  if (existing) {
     // already subscribed to the channel, use the existing subscription
-    subscriptionItem.handlers.push(handler);
+    existing.handlers.push(handler);
     return;
   }
-  subscriptionItem = {
-    subscribeUID,
+
+  const kucoinRequest = (type: string): SubscriptionRequest => ({
+    id: Date.now(),
+    type,
+    topic: channelString,
+    privateChannel: false,
+    response: true,
+  });
+  const [request, unsubscribeRequest]: SubscriptionRequest[] = subscription
+    ? [
+        { method: "subscribe", subscription },
+        { method: "unsubscribe", subscription },
+      ]
+    : exchange === EXCHANGE_BINANCE
+      ? [
+          { method: "SUBSCRIBE", params: [channelString], id: 1 },
+          { method: "UNSUBSCRIBE", params: [channelString], id: 1 },
+        ]
+      : [kucoinRequest("subscribe"), kucoinRequest("unsubscribe")];
+
+  channelToSubscription.set(channelString, {
     resolution,
     handlers: [handler],
-    exchange, // Store exchange for unsubscribe
-    subscription,
-  };
-
-  const subRequest: SubscriptionRequest = subscription
-    ? { method: "subscribe", subscription }
-    : exchange === EXCHANGE_BINANCE
-      ? {
-          method: "SUBSCRIBE",
-          params: [channelString],
-          id: 1,
-        }
-      : {
-          id: Date.now(),
-          type: "subscribe",
-          topic: channelString,
-          privateChannel: false,
-          response: true,
-        };
-
-  channelToSubscription.set(channelString, subscriptionItem);
-  setupSockets(subRequest, { wsUrl, exchange });
+    request,
+    unsubscribeRequest,
+  });
+  setupSocket(channelString, { wsUrl, exchange });
 }
 
 export function unsubscribeFromStream(subscriberUID) {
   // find a subscription with id === subscriberUID
-  for (const channelString of channelToSubscription.keys()) {
-    const subscriptionItem = channelToSubscription.get(channelString);
-    const handlerIndex = subscriptionItem.handlers.findIndex(
+  for (const [channelString, item] of channelToSubscription) {
+    const handlerIndex = item.handlers.findIndex(
       (handler) => handler.id === subscriberUID,
     );
+    if (handlerIndex === -1) continue;
 
-    if (handlerIndex !== -1) {
-      // remove from handlers
-      subscriptionItem.handlers.splice(handlerIndex, 1);
+    // remove from handlers
+    item.handlers.splice(handlerIndex, 1);
+    if (item.handlers.length > 0) return;
 
-      if (subscriptionItem.handlers.length === 0) {
-        // unsubscribe from the channel, if it was the last handler
-        console.log(
-          "[unsubscribeBars]: Unsubscribe from streaming. Channel:",
-          channelString,
-        );
-
-        // Use exchange-specific unsubscribe format
-        const subRequest: SubscriptionRequest = subscriptionItem.subscription
-          ? {
-              method: "unsubscribe",
-              subscription: subscriptionItem.subscription,
-            }
-          : subscriptionItem.exchange === EXCHANGE_BINANCE
-            ? {
-                method: "UNSUBSCRIBE",
-                params: [channelString],
-                id: 1,
-              }
-            : {
-                id: Date.now(),
-                type: "unsubscribe",
-                topic: channelString,
-                privateChannel: false,
-                response: true,
-              };
-
-        if (window.socket && window.socket.readyState === WebSocket.OPEN) {
-          window.socket.send(JSON.stringify(subRequest));
-        }
-        channelToSubscription.delete(channelString);
-
-        // Clear intervals and close socket if no more subscriptions
-        if (channelToSubscription.size === 0) {
-          if (pingInterval) {
-            clearInterval(pingInterval);
-            pingInterval = null;
-          }
-          if (reconnectTimeout) {
-            clearTimeout(reconnectTimeout);
-            reconnectTimeout = null;
-          }
-          if (window.socket) {
-            window.socket.close();
-            window.socket = undefined;
-          }
-        }
-        break;
-      }
+    // unsubscribe from the channel, if it was the last handler
+    console.log(
+      "[unsubscribeBars]: Unsubscribe from streaming. Channel:",
+      channelString,
+    );
+    // Removed before the close, so that the socket does not reconnect
+    channelToSubscription.delete(channelString);
+    window.clearInterval(item.pingInterval);
+    window.clearTimeout(item.reconnectTimeout);
+    if (item.socket?.readyState === WebSocket.OPEN) {
+      item.socket.send(JSON.stringify(item.unsubscribeRequest));
     }
+    item.socket?.close();
+    return;
   }
 }

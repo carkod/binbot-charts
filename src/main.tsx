@@ -42,8 +42,6 @@ interface TVChartContainerProps {
   style?: React.CSSProperties;
 }
 
-const supportedExchanges = ["kucoin", "binance", "hyperliquid"];
-
 const TVChartContainer: FC<TVChartContainerProps> = ({
   symbol = "SUPER-USDT",
   interval = "1h" as ResolutionString,
@@ -196,18 +194,12 @@ const TVChartContainer: FC<TVChartContainerProps> = ({
       return;
     }
 
-    // Get list of supported exchange configs
-    const supportedExchangeConfigs = supportedExchanges
-      .map((ex) => SUPPORTED_EXCHANGES[ex.toLowerCase()])
-      .filter(Boolean);
-
     const widgetOptions: any = {
       symbol: symbol,
       datafeed: new Datafeed(
         timescaleMarks,
         interval,
         exchangeConfig,
-        supportedExchangeConfigs,
         // Read on every request, so a new function needs no chart rebuild.
         (input, init) => (latest.current.fetchFn ?? fetch)(input, init),
       ),

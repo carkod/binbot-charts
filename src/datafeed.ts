@@ -17,36 +17,37 @@ interface ConfigurationData {
   symbols_types: { name: string; value: string }[];
 }
 
+const DEFAULT_RESOLUTIONS = [
+  "1S",
+  "1",
+  "3",
+  "5",
+  "15",
+  "30",
+  "60",
+  "120",
+  "240",
+  "360",
+  "480",
+  "720",
+  "1D",
+  "3D",
+  "1W",
+  "12M",
+];
+
 const getConfigurationData = async (
-  supportedExchanges: ExchangeConfig[],
+  exchange: ExchangeConfig,
 ): Promise<ConfigurationData> => {
   return {
     supports_marks: true,
     supports_timescale_marks: true,
     supports_time: true,
-    supported_resolutions: [
-      "1S",
-      "1",
-      "3",
-      "5",
-      "15",
-      "30",
-      "60",
-      "120",
-      "240",
-      "360",
-      "480",
-      "720",
-      "1D",
-      "3D",
-      "1W",
-      "12M",
+    supported_resolutions: exchange.supportedResolutions ?? DEFAULT_RESOLUTIONS,
+    // Only the chart's exchange: its adapter resolves every search result.
+    exchanges: [
+      { value: exchange.value, name: exchange.name, desc: exchange.name },
     ],
-    exchanges: supportedExchanges.map((exchange) => ({
-      value: exchange.value,
-      name: exchange.name,
-      desc: exchange.name,
-    })),
     symbols_types: [
       {
         name: "crypto",
@@ -76,6 +77,7 @@ interface SymbolInfo {
   pricescale: number;
   has_daily: boolean;
   has_intraday: boolean;
+  intraday_multipliers?: string[];
   visible_plots_set: "ohlcv" | "ohlc" | "c";
   has_seconds: boolean;
   seconds_multipliers: number[];
@@ -106,7 +108,6 @@ export default class Datafeed {
   private interval: string;
   private configurationData: ConfigurationData | null = null;
   private exchangeConfig: ExchangeConfig;
-  private supportedExchanges: ExchangeConfig[];
   private adapter: ExchangeAdapter;
   private fetchFn?: FetchFn;
 
@@ -114,14 +115,12 @@ export default class Datafeed {
     timescaleMarks: TimescaleMark[] = [],
     interval: string = "1h",
     exchangeConfig: ExchangeConfig,
-    supportedExchanges: ExchangeConfig[] = [],
     fetchFn?: FetchFn,
   ) {
     this.streaming = null;
     this.timescaleMarks = timescaleMarks;
     this.interval = interval;
     this.exchangeConfig = exchangeConfig;
-    this.supportedExchanges = supportedExchanges;
     this.adapter = getExchangeAdapter(this.exchangeConfig.name);
     this.fetchFn = fetchFn;
   }
@@ -129,9 +128,7 @@ export default class Datafeed {
   onReady = async (
     callback: (data: ConfigurationData) => void,
   ): Promise<void> => {
-    this.configurationData = await getConfigurationData(
-      this.supportedExchanges,
-    );
+    this.configurationData = await getConfigurationData(this.exchangeConfig);
     callback(this.configurationData);
   };
 
@@ -141,13 +138,35 @@ export default class Datafeed {
     symbolType: string,
     onResultReadyCallback: (symbols: any[]) => void,
   ): Promise<void> => {
-    const symbols = await getAllSymbols(
-      userInput,
-      this.exchangeConfig.restApiUrl,
-      this.exchangeConfig.name,
-      this.fetchFn,
+    const { name, restApiUrl } = this.exchangeConfig;
+
+    if (!this.adapter.searchSymbols) {
+      onResultReadyCallback(
+        await getAllSymbols(userInput, restApiUrl, name, this.fetchFn),
+      );
+      return;
+    }
+
+    let markets: string[] = [];
+    try {
+      markets = await this.adapter.searchSymbols(
+        userInput,
+        restApiUrl,
+        this.fetchFn,
+      );
+    } catch (error) {
+      console.log("[searchSymbols]: Search error", error);
+    }
+    onResultReadyCallback(
+      markets.map((market) => ({
+        symbol: market,
+        full_name: market,
+        description: `${name} perpetual`,
+        exchange: name,
+        ticker: market,
+        type: "crypto",
+      })),
     );
-    onResultReadyCallback(symbols);
   };
 
   resolveSymbol = async (
@@ -181,7 +200,8 @@ export default class Datafeed {
         has_daily: true,
         has_intraday: true,
         visible_plots_set: "ohlcv",
-        has_seconds: true,
+        intraday_multipliers: this.exchangeConfig.intradayMultipliers,
+        has_seconds: !this.exchangeConfig.supportedResolutions,
         seconds_multipliers: [1],
         volume: "hundreds",
         volume_precision: 9,

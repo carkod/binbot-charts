@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import Datafeed from "../src/datafeed";
 import { getExchangeAdapter } from "../src/exchangeAdapters";
 import { SUPPORTED_EXCHANGES } from "../src/exchanges";
 import { subscribeOnStream, unsubscribeFromStream } from "../src/streaming";
@@ -54,6 +55,38 @@ describe("Hyperliquid REST", () => {
       startTime: 1000,
       endTime: 2000,
     });
+  });
+});
+
+describe("Hyperliquid chart search and timeframes", () => {
+  const send = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const { dex } = JSON.parse(String(init?.body));
+    const universe = dex
+      ? [{ name: "xyz:TSLA" }]
+      : [{ name: "BTC" }, { name: "TSTOLD", isDelisted: true }];
+    return new Response(JSON.stringify({ universe }));
+  });
+  const feed = new Datafeed([], "15", SUPPORTED_EXCHANGES.hyperliquid, send);
+
+  it("finds live markets on both DEXs by their exact names", async () => {
+    const found = vi.fn();
+    await feed.searchSymbols("ts", "", "", found);
+
+    expect(found.mock.calls[0][0]).toEqual([
+      expect.objectContaining({ symbol: "xyz:TSLA", ticker: "xyz:TSLA" }),
+    ]);
+  });
+
+  it("offers only the timeframes Hyperliquid serves", async () => {
+    const ready = vi.fn();
+    await feed.onReady(ready);
+
+    const { supported_resolutions, exchanges } = ready.mock.calls[0][0];
+    expect(supported_resolutions).toContain("240");
+    for (const missing of ["1S", "360", "12M"]) {
+      expect(supported_resolutions).not.toContain(missing);
+    }
+    expect(exchanges.map((exchange: any) => exchange.name)).toEqual([name]);
   });
 });
 
@@ -114,5 +147,47 @@ describe("Hyperliquid candle stream", () => {
       subscription,
     });
     expect(socket.close).toHaveBeenCalled();
+  });
+
+  it("closes the old timeframe's own socket on a switch", () => {
+    vi.useFakeTimers();
+    sockets.length = 0;
+    const subscribe = (resolution: string, uid: string) =>
+      subscribeOnStream(
+        { name: "BTC" },
+        resolution,
+        vi.fn(),
+        uid,
+        vi.fn(),
+        "1h",
+        wsUrl,
+        name,
+      );
+
+    // TradingView subscribes the new timeframe before it releases the old one.
+    subscribe("60", "hour");
+    subscribe("240", "four-hour");
+    const [hour, fourHour] = sockets;
+    hour.onopen();
+    fourHour.onopen();
+    unsubscribeFromStream("hour");
+
+    expect(JSON.parse(hour.send.mock.calls.at(-1)[0])).toEqual({
+      method: "unsubscribe",
+      subscription: { type: "candle", coin: "BTC", interval: "1h" },
+    });
+    expect(hour.close).toHaveBeenCalled();
+    expect(fourHour.close).not.toHaveBeenCalled();
+    hour.onclose({});
+    vi.advanceTimersByTime(3000);
+    expect(sockets).toHaveLength(2);
+
+    // The channel that stays reconnects, then stops when it is released.
+    fourHour.onclose({});
+    vi.advanceTimersByTime(3000);
+    expect(sockets).toHaveLength(3);
+    unsubscribeFromStream("four-hour");
+    expect(sockets[2].close).toHaveBeenCalled();
+    vi.useRealTimers();
   });
 });

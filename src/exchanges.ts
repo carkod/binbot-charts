@@ -17,6 +17,9 @@ export interface ExchangeConfig {
   wsUrl: string;
   // KuCoin requires dynamic WebSocket URL, so this can be a function
   getWsUrl?: (symbol?: string, fetchFn?: FetchFn) => Promise<string>;
+  // Only for an exchange that cannot serve every resolution of the chart
+  supportedResolutions?: string[];
+  intradayMultipliers?: string[];
 }
 
 import { makeApiRequest, type FetchFn } from "./helpers";
@@ -67,6 +70,35 @@ export const SUPPORTED_EXCHANGES: Record<string, ExchangeConfig> = {
     // Hyperliquid allows browser requests from any origin, so no proxy is used.
     restApiUrl: "https://api.hyperliquid.xyz",
     wsUrl: "wss://api.hyperliquid.xyz/ws",
+    // Hyperliquid has no 1s, 6h or 12M candles and rejects those requests.
+    supportedResolutions: [
+      "1",
+      "3",
+      "5",
+      "15",
+      "30",
+      "60",
+      "120",
+      "240",
+      "480",
+      "720",
+      "1D",
+      "3D",
+      "1W",
+    ],
+    // The library builds any other intraday timeframe from these.
+    intradayMultipliers: [
+      "1",
+      "3",
+      "5",
+      "15",
+      "30",
+      "60",
+      "120",
+      "240",
+      "480",
+      "720",
+    ],
   },
 };
 
