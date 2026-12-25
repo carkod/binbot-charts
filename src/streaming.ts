@@ -1,7 +1,12 @@
-import { EXCHANGE_BINANCE, EXCHANGE_KUCOIN } from "./exchanges";
+import {
+  EXCHANGE_BINANCE,
+  EXCHANGE_HYPERLIQUID,
+  EXCHANGE_KUCOIN,
+} from "./exchanges";
 import {
   isKucoinFutures,
   mapKuCoinFuturesGranularity,
+  resolutionToInterval,
 } from "./exchangeAdapters";
 
 const channelToSubscription = new Map();
@@ -19,8 +24,15 @@ interface StreamingConfig {
   exchange: string;
 }
 
+interface HyperliquidCandleSubscription {
+  type: "candle";
+  coin: string;
+  interval: string;
+}
+
 interface SubscriptionRequest {
   method?: string;
+  subscription?: HyperliquidCandleSubscription;
   params?: string[];
   id?: number;
   type?: string;
@@ -50,6 +62,16 @@ function setupSockets(
           socket.send(JSON.stringify({ id: Date.now(), type: "ping" }));
         }
       }, 20000);
+    } else if (config.exchange === EXCHANGE_HYPERLIQUID) {
+      // Hyperliquid closes a connection after 60 seconds without a message.
+      if (pingInterval) {
+        clearInterval(pingInterval);
+      }
+      pingInterval = window.setInterval(() => {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ method: "ping" }));
+        }
+      }, 50000);
     }
   };
 
@@ -91,6 +113,8 @@ function setupSockets(
       parseBinanceMessage(data);
     } else if (config.exchange === EXCHANGE_KUCOIN) {
       parseKuCoinMessage(data);
+    } else if (config.exchange === EXCHANGE_HYPERLIQUID) {
+      parseHyperliquidMessage(data);
     }
   };
 }
@@ -173,6 +197,28 @@ function parseKuCoinMessage(data: any) {
   subscriptionItem.handlers.forEach((handler) => handler.callback(bar));
 }
 
+function hyperliquidChannel(coin: string, interval: string): string {
+  return `candle:${interval}:${coin}`;
+}
+
+function parseHyperliquidMessage(message: any) {
+  if (message.channel !== "candle") return;
+  const candle = message.data;
+  const subscriptionItem = channelToSubscription.get(
+    hyperliquidChannel(candle.s, candle.i),
+  );
+  if (subscriptionItem === undefined) return;
+  const bar = {
+    time: candle.t,
+    open: Number(candle.o),
+    high: Number(candle.h),
+    low: Number(candle.l),
+    close: Number(candle.c),
+    volume: Number(candle.v),
+  };
+  subscriptionItem.handlers.forEach((handler) => handler.callback(bar));
+}
+
 export function subscribeOnStream(
   symbolInfo,
   resolution,
@@ -184,7 +230,18 @@ export function subscribeOnStream(
   exchange: string = EXCHANGE_BINANCE,
 ) {
   let channelString: string;
-  if (exchange === EXCHANGE_BINANCE) {
+  let subscription: HyperliquidCandleSubscription | undefined;
+  if (exchange === EXCHANGE_HYPERLIQUID) {
+    subscription = {
+      type: "candle",
+      coin: symbolInfo.name,
+      interval: resolutionToInterval(resolution),
+    };
+    channelString = hyperliquidChannel(
+      subscription.coin,
+      subscription.interval,
+    );
+  } else if (exchange === EXCHANGE_BINANCE) {
     channelString = `${symbolInfo.name.toLowerCase()}@kline_${interval}`;
   } else if (isKucoinFutures(symbolInfo.name)) {
     // KuCoin Futures: /contractMarket/candle:{symbol}_{granularity_in_minutes}
@@ -210,10 +267,12 @@ export function subscribeOnStream(
     resolution,
     handlers: [handler],
     exchange, // Store exchange for unsubscribe
+    subscription,
   };
 
-  const subRequest =
-    exchange === EXCHANGE_BINANCE
+  const subRequest: SubscriptionRequest = subscription
+    ? { method: "subscribe", subscription }
+    : exchange === EXCHANGE_BINANCE
       ? {
           method: "SUBSCRIBE",
           params: [channelString],
@@ -251,8 +310,12 @@ export function unsubscribeFromStream(subscriberUID) {
         );
 
         // Use exchange-specific unsubscribe format
-        const subRequest =
-          subscriptionItem.exchange === EXCHANGE_BINANCE
+        const subRequest: SubscriptionRequest = subscriptionItem.subscription
+          ? {
+              method: "unsubscribe",
+              subscription: subscriptionItem.subscription,
+            }
+          : subscriptionItem.exchange === EXCHANGE_BINANCE
             ? {
                 method: "UNSUBSCRIBE",
                 params: [channelString],

@@ -14,6 +14,7 @@ This library now supports multiple cryptocurrency exchanges. You can configure w
 
 - **Binance** - Default exchange
 - **KuCoin** - Added in v0.7.3+
+- **Hyperliquid** - Perpetuals, by Hyperliquid's own names (`BTC`, `kPEPE`, `xyz:TSLA`). Requests go straight from the browser; no proxy path is needed.
 
 ### Usage Example
 
@@ -34,7 +35,7 @@ function MyChart() {
 
 ### Props
 
-- `exchange` (optional, default: `"binance"`): The exchange to use for fetching data. Options: `"binance"`, `"kucoin"`
+- `exchange` (optional, default: `"binance"`): The exchange to use for fetching data. Options: `"binance"`, `"kucoin"`, `"hyperliquid"`
 - `supportedExchanges` (optional, default: `["binance", "kucoin"]`): Array of exchanges to include in symbol search
 - `fetchFn` (optional, default: the global `fetch`): Sends the exchange REST requests (symbols, bars, server time and the KuCoin WebSocket token). Requests keep the same-origin `/binance`, `/kucoin` and `/kucoin-futures` paths, so a function that sends them another way (for example from the user's device) can replace the proxy. The latest function is used for each request.
 - `symbol` (optional, default: `"BTCUSDT"`): Trading pair symbol

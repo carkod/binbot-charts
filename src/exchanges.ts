@@ -2,11 +2,13 @@
 export enum Exchange {
   BINANCE = "binance",
   KUCOIN = "kucoin",
+  HYPERLIQUID = "hyperliquid",
 }
 
 // Exchange name constants for consistency
 const EXCHANGE_BINANCE = "Binance";
 const EXCHANGE_KUCOIN = "KuCoin";
+const EXCHANGE_HYPERLIQUID = "Hyperliquid";
 
 export interface ExchangeConfig {
   name: string;
@@ -59,9 +61,16 @@ export const SUPPORTED_EXCHANGES: Record<string, ExchangeConfig> = {
       }
     },
   },
+  hyperliquid: {
+    name: EXCHANGE_HYPERLIQUID,
+    value: EXCHANGE_HYPERLIQUID,
+    // Hyperliquid allows browser requests from any origin, so no proxy is used.
+    restApiUrl: "https://api.hyperliquid.xyz",
+    wsUrl: "wss://api.hyperliquid.xyz/ws",
+  },
 };
 
 export type ExchangeName = keyof typeof SUPPORTED_EXCHANGES;
 
 // Export exchange name constants for use in other modules
-export { EXCHANGE_BINANCE, EXCHANGE_KUCOIN };
+export { EXCHANGE_BINANCE, EXCHANGE_KUCOIN, EXCHANGE_HYPERLIQUID };

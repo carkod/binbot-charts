@@ -1,6 +1,7 @@
 import { getAllSymbols, type FetchFn } from "./helpers";
 import {
   getExchangeAdapter,
+  resolutionToInterval,
   type ExchangeAdapter,
   type NormalizedCandle,
 } from "./exchangeAdapters";
@@ -208,19 +209,7 @@ export default class Datafeed {
       return;
     }
 
-    // Calculate interval using resolution data
-    let interval: string;
-    if (!/[a-zA-Z]$/.test(resolution)) {
-      if (parseInt(resolution) >= 60) {
-        interval = parseInt(resolution) / 60 + "h";
-      } else {
-        interval = resolution + "m";
-      }
-    } else {
-      interval = resolution
-        .toLowerCase()
-        .replace(/[a-z]\b/g, (c) => c.toLowerCase());
-    }
+    const interval = resolutionToInterval(resolution);
 
     try {
       const data: NormalizedCandle[] = await this.adapter.fetchBars(
